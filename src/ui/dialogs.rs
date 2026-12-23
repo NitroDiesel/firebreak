@@ -41,6 +41,8 @@ pub enum Effect {
     Saved,
     Error(String),
     SaveRule(Box<Rule>, Option<usize>),
+    /// Ask this in place of the dialog.
+    Ask(Ask),
     /// The confirmation was accepted; the flag is "until reboot" for filtering.
     Accept(Ask, bool),
 }
@@ -565,18 +567,20 @@ enum Page {
     Blocklist,
     Security,
     Connections,
+    Usage,
     Notifications,
     Logging,
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
         Page::General,
         Page::Appearance,
         Page::Filters,
         Page::Blocklist,
         Page::Security,
         Page::Connections,
+        Page::Usage,
         Page::Notifications,
         Page::Logging,
     ];
@@ -589,6 +593,7 @@ impl Page {
             Page::Blocklist => t("Blocklist"),
             Page::Security => t("Security"),
             Page::Connections => t("Connections"),
+            Page::Usage => t("Usage"),
             Page::Notifications => t("Notifications"),
             Page::Logging => t("Packets log"),
         }
@@ -805,6 +810,28 @@ pub fn settings(ctx: &egui::Context, profile: &mut Profile, startup: &mut Startu
                         hint(ui, "Apps with an active connection are shown in pink while monitoring is on.");
                         hint(ui, "Download, upload, and total show on the Connections tab when Firebreak runs as administrator.");
                     }
+                    Page::Usage => {
+                        section(ui, t("Usage"));
+                        saved |= ui.checkbox(&mut s.usage, "Count network usage").changed();
+                        hint(ui, "Counted only while Firebreak runs, in the window or in the tray. Usage per app needs administrator rights.");
+                        ui.add_enabled_ui(s.usage, |ui| {
+                            section(ui, "Month");
+                            ui.horizontal(|ui| {
+                                ui.label("Begins on day");
+                                saved |= ui.add(egui::DragValue::new(&mut s.usage_month_start).range(1..=28)).changed();
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Monthly limit");
+                                let limit = egui::DragValue::new(&mut s.usage_limit_gb).range(0..=100_000).suffix(" GB");
+                                saved |= ui.add(limit).changed();
+                            });
+                            hint(ui, "Warns at 80% and at 100% of the limit. 0 means no limit.");
+                        });
+                        section(ui, "History");
+                        if ui.button("Clear usage history\u{2026}").clicked() {
+                            effect = Effect::Ask(Ask::ClearUsage);
+                        }
+                    }
                     Page::Notifications => {
                         section(ui, t("Notifications"));
                         saved |= ui.checkbox(&mut s.notifications, t("Enable packets notifications")).changed();
@@ -909,6 +936,7 @@ pub enum Ask {
     /// Purge this many unused apps (henrypp/simplewall#2109: say what it does).
     PurgeUnused(usize),
     ClearLog,
+    ClearUsage,
     /// Delete the app or user rule with this index on the current tab.
     Delete(usize),
     /// Close while this many app timers are still running.
@@ -939,6 +967,11 @@ pub fn confirm(ctx: &egui::Context, ask: Ask, accent: Color32) -> Effect {
             "Clear the log?".to_string(),
             "This deletes firebreak.csv and empties the Packets log.".to_string(),
             "Clear log",
+        ),
+        Ask::ClearUsage => (
+            "Clear the usage history?".to_string(),
+            "This forgets all network usage counted so far and starts again from zero.".to_string(),
+            "Clear history",
         ),
         Ask::Exit => (
             "Exit Firebreak?".to_string(),

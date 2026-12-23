@@ -4,7 +4,10 @@
 use eframe::egui::{Color32, ColorImage};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{FILETIME, HWND, SYSTEMTIME};
-use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_NOSECONDS};
+use windows::Win32::Globalization::{
+    GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, LOCALE_SMONTHDAY,
+    TIME_NOMINUTESORSECONDS, TIME_NOSECONDS,
+};
 use windows::Win32::Graphics::Gdi::{
     DeleteObject, GetDC, GetDIBits, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
@@ -151,6 +154,45 @@ pub fn format_time(unix: u64) -> String {
         GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&local), PCWSTR::null(), Some(&mut time));
         format!("{} {}", utf16_prefix(&date), utf16_prefix(&time))
     }
+}
+
+/// "December 23" in the user's locale. `day` counts from 1970-01-01.
+pub fn month_day(day: i64) -> String {
+    // GetDateFormatEx refuses DATE_MONTHDAY, so ask for the locale's own pattern.
+    let mut pattern = [0u16; 80];
+    unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SMONTHDAY, Some(&mut pattern)) };
+    format_day(day, &utf16_prefix(&pattern))
+}
+
+/// "Wed 23" in the user's language.
+pub fn weekday(day: i64) -> String {
+    format_day(day, "ddd d")
+}
+
+fn format_day(day: i64, format: &str) -> String {
+    let (year, month, date) = crate::usage::civil(day);
+    let time = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: date as u16, ..Default::default() };
+    let format = wide(format);
+    let mut text = [0u16; 64];
+    unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            ENUM_DATE_FORMATS_FLAGS(0),
+            Some(&time),
+            PCWSTR(format.as_ptr()),
+            Some(&mut text),
+            PCWSTR::null(),
+        )
+    };
+    utf16_prefix(&text)
+}
+
+/// "2 PM" or "14" in the user's locale.
+pub fn hour(hour: i64) -> String {
+    let time = SYSTEMTIME { wYear: 2000, wMonth: 1, wDay: 1, wHour: hour as u16, ..Default::default() };
+    let mut text = [0u16; 32];
+    unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOMINUTESORSECONDS, Some(&time), PCWSTR::null(), Some(&mut text)) };
+    utf16_prefix(&text)
 }
 
 /// 32px shell icon for a file. With `generic`, the icon for its extension only.
@@ -367,4 +409,17 @@ pub fn font_file(face: &str) -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_and_hours_are_not_blank() {
+        // 2026-12-23, a Wednesday.
+        assert!(month_day(20810).contains("23"), "{}", month_day(20810));
+        assert!(weekday(20810).ends_with("23"), "{}", weekday(20810));
+        assert!(hour(14).contains(['2', '4']), "{}", hour(14));
+    }
 }
