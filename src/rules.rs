@@ -64,9 +64,17 @@ fn parse_token(raw: &str) -> Result<Token, ParseError> {
             port: None,
         });
     }
+    // Two or more colons can only be IPv6; brackets are needed only to add a port.
+    if raw.matches(':').count() >= 2 {
+        return parse_v6(&match raw.split_once('/') {
+            Some((addr, prefix)) => format!("{addr}]/{prefix}"),
+            None => format!("{raw}]"),
+        });
+    }
     if raw.contains('-') && !raw.contains(':') && !raw.contains('.') {
         let (a, b) = split_range(raw)?;
-        return Ok(Token::PortRange(parse_port(a)?, parse_port(b)?));
+        let (a, b) = parse_port_range(a, b)?;
+        return Ok(Token::PortRange(a, b));
     }
     if raw.chars().all(|c| c.is_ascii_digit()) {
         return Ok(Token::Port(parse_port(raw)?));
@@ -162,10 +170,20 @@ fn parse_v4(raw: &str) -> Result<Ipv4Addr, ParseError> {
 
 fn parse_port_spec(raw: &str) -> Result<PortSpec, ParseError> {
     if let Some((a, b)) = raw.split_once('-') {
-        Ok(PortSpec::Range(parse_port(a)?, parse_port(b)?))
+        let (a, b) = parse_port_range(a, b)?;
+        Ok(PortSpec::Range(a, b))
     } else {
         Ok(PortSpec::One(parse_port(raw)?))
     }
+}
+
+/// WFP refuses a backwards range, and one refused filter undoes the whole install.
+fn parse_port_range(a: &str, b: &str) -> Result<(u16, u16), ParseError> {
+    let (start, end) = (parse_port(a)?, parse_port(b)?);
+    if start > end {
+        return Err(ParseError(format!("inverted range: {start}-{end}")));
+    }
+    Ok((start, end))
 }
 
 fn parse_port(raw: &str) -> Result<u16, ParseError> {
@@ -238,6 +256,22 @@ mod tests {
                 Token::PortRange(20, 21)
             ]
         );
+    }
+
+    #[test]
+    fn backwards_ranges_are_errors() {
+        for text in ["443-80", "10.0.0.1:443-80", "[::1]:443-80", "10.0.0.1-10.0.0.9:443-80", "10.0.0.9-10.0.0.1"] {
+            assert!(parse_rule_list(text).is_err(), "{text}");
+        }
+        assert!(parse_rule_list("80-80; 10.0.0.1:80-443").is_ok());
+    }
+
+    #[test]
+    fn ipv6_works_without_brackets() {
+        assert_eq!(parse_rule_list("fe80::/10").unwrap(), parse_rule_list("[fe80::]/10").unwrap());
+        assert_eq!(parse_rule_list("fc00::1").unwrap(), parse_rule_list("[fc00::1]").unwrap());
+        assert!(parse_rule_list("fe80::/129").is_err());
+        assert!(parse_rule_list("fe80::zz").is_err());
     }
 
     #[test]

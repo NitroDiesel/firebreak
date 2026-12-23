@@ -41,8 +41,9 @@ const WEIGHT_LOWEST: u8 = 0x08;
 const ICMP_TYPE: windows::core::GUID = FWPM_CONDITION_IP_LOCAL_PORT;
 /// `FWP_ACTRL_MATCH_FILTER`: the right a service SID descriptor grants.
 const MATCH_FILTER: u32 = 0x1;
-/// Cap per rule, so one huge rule cannot flood the engine.
-const MAX_FILTERS_PER_RULE: u32 = 128;
+/// Cap on the address pairs of one rule, so a huge one cannot flood the engine.
+/// `install` names the rules it cuts short.
+const MAX_FILTERS_PER_RULE: usize = 4096;
 pub(crate) const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
 /// Name of the catch-all block filter (FWN_BLOCK_CONNECTION). A drop by it means
 /// the app itself is not allowed, which is what raises a notification.
@@ -142,7 +143,20 @@ pub fn install(profile: &Profile, temporary: bool) -> Result<String, String> {
     if !skipped.is_empty() {
         msg.push_str(&format!(" Skipped rules with a syntax error: {}.", skipped.join(", ")));
     }
+    let long: Vec<&str> = profile.rules.iter().filter(|r| r.enabled && address_pairs(r) > MAX_FILTERS_PER_RULE).map(|r| r.name.as_str()).collect();
+    if !long.is_empty() {
+        msg.push_str(&format!(
+            " Skipped part of these rules, which have more than {MAX_FILTERS_PER_RULE} entries: {}.",
+            long.join(", ")
+        ));
+    }
     Ok(msg)
+}
+
+/// Every remote entry combined with every local one, as `emit_rule_filters` does.
+fn address_pairs(rule: &Rule) -> usize {
+    let count = |text: &str| rules::parse_rule_list(text).map_or(0, |tokens| tokens.len().max(1));
+    count(&rule.remote) * count(&rule.local)
 }
 
 pub fn uninstall() -> Result<String, String> {
@@ -608,7 +622,7 @@ unsafe fn emit_rule_filters(
     } else {
         local.iter().map(Some).collect()
     };
-    let mut made = 0u32;
+    let mut made = 0;
     for remote in &remotes {
         for local in &locals {
             if made >= MAX_FILTERS_PER_RULE {
