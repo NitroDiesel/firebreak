@@ -38,6 +38,8 @@ const FIND_ID: &str = "find";
 const NOTICE_SECONDS: u64 = 6;
 /// How long the red-app checks are trusted before the disk is asked again.
 const INVALID_TTL: Duration = Duration::from_secs(10);
+/// Rows kept in the Packets log.
+const MAX_PACKETS: usize = 5000;
 const TAB_SLIDE: f64 = 0.2;
 const HOVER_FADE: f32 = 0.12;
 /// Right padding inside the search box, where the magnifier or clear button sits.
@@ -427,6 +429,7 @@ impl FirebreakApp {
                         Ok(packets) => {
                             let cleared = self.packets_cleared_at;
                             self.packets = packets.into_iter().filter(|p| p.time > cleared).collect();
+                            self.selected[Tab::Packets.index()] = None;
                             self.packets_state = None;
                         }
                         Err(err) => self.packets_state = Some(err),
@@ -585,6 +588,7 @@ impl FirebreakApp {
         let _ = std::fs::remove_file(log::log_path());
         self.packets_cleared_at = now_unix();
         self.packets.clear();
+        self.selected[Tab::Packets.index()] = None;
         self.dirty = true;
         self.notify("Log cleared.", false);
     }
@@ -651,7 +655,7 @@ impl FirebreakApp {
         }
         let now = now_unix();
         let mut added = false;
-        let mut live = false;
+        let mut live = Vec::new();
         for packet in packets {
             let s = &self.profile.settings;
             // Port scans blocked by stealth mode would flood both logs (IsExcludeStealth).
@@ -675,9 +679,7 @@ impl FirebreakApp {
             };
             let s = &self.profile.settings;
             if s.log_ui && packet.time > self.packets_cleared_at {
-                self.packets.insert(0, packet.clone());
-                self.packets.truncate(5000);
-                live = true;
+                live.push(packet.clone());
             }
             let (notify, timeout) = (s.notifications, s.notifications_timeout);
             let app = &mut self.profile.apps[index];
@@ -692,8 +694,15 @@ impl FirebreakApp {
             self.save();
             self.dirty = true;
         }
-        if live && self.tab == Tab::Packets {
-            self.dirty = true;
+        if !live.is_empty() {
+            // Newest first. The selected row moves down with its packet.
+            let selected = &mut self.selected[Tab::Packets.index()];
+            *selected = selected.map(|id| id + live.len()).filter(|id| *id < MAX_PACKETS);
+            self.packets.splice(0..0, live.into_iter().rev());
+            self.packets.truncate(MAX_PACKETS);
+            if self.tab == Tab::Packets {
+                self.dirty = true;
+            }
         }
     }
 
@@ -1014,8 +1023,11 @@ impl FirebreakApp {
                 }
             }
             if self.tab == Tab::Connections {
-                // Rows are replaced wholesale; a selection by index would point elsewhere.
-                self.selected[Tab::Connections.index()] = None;
+                // Rows are replaced wholesale, so the selection follows its connection.
+                let selected = &mut self.selected[Tab::Connections.index()];
+                *selected = selected
+                    .and_then(|id| self.connections.get(id))
+                    .and_then(|old| rows.iter().position(|new| new.same_connection(old)));
                 self.connections = rows;
                 self.dirty = true;
             }
