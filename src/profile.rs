@@ -426,11 +426,9 @@ fn app_from(e: &BytesStart) -> Option<AppItem> {
             app.path = crate::apps::expand_env(&app.path);
         }
     }
-    // A timer that ran out while the program was closed.
-    if app.timer_until != 0 && app.timer_until <= crate::model::now_unix() {
-        app.timer_until = 0;
-        app.enabled = false;
-    }
+    // A timer that ran out while the program was closed stays as it is here: its
+    // permit filter may still be installed, and the window's timer check removes
+    // it on the first frame. `allowed_now` already counts the app as blocked.
     // Earlier builds keyed kernel traffic on ntoskrnl.exe. WFP calls it "System".
     if app.kind == AppKind::System {
         app.path = SYSTEM_APP.into();
@@ -651,6 +649,16 @@ mod tests {
         assert_eq!(user.len(), 1);
         assert_eq!(loaded.apps.len(), 1);
         assert!(loaded.apps[0].enabled);
+    }
+
+    /// Clearing it on load would leave the permit filter installed with
+    /// nothing left to say that it has to go.
+    #[test]
+    fn an_expired_timer_is_left_for_the_window_to_end() {
+        let text = r#"<root><settings /><apps><item path="C:\x.exe" enabled="true" timer="1000" /></apps></root>"#;
+        let app = from_user_text(Some(text)).apps.remove(0);
+        assert_eq!(app.timer_until, 1000);
+        assert!(!app.allowed_now());
     }
 
     #[test]
