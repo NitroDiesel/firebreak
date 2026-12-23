@@ -107,7 +107,9 @@ pub fn hover() -> Color32 {
 /// is the list hover.
 pub fn overlay(strength: f32) -> Color32 {
     if is_dark() {
-        Color32::from_white_alpha((16.0 * strength).clamp(0.0, 255.0) as u8)
+        // Not from_white_alpha: it converts from linear light, which made 16 come out as 71.
+        let white = (16.0 * strength).clamp(0.0, 255.0) as u8;
+        Color32::from_rgba_premultiplied(white, white, white, white)
     } else {
         Color32::from_black_alpha((12.0 * strength).clamp(0.0, 255.0) as u8)
     }
