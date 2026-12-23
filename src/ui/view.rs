@@ -12,6 +12,7 @@ use crate::netevents::Packet;
 use super::list::{Column, Icon, Line, Row, Sort};
 use super::shell;
 use super::theme;
+use super::usage::Program;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
@@ -23,10 +24,11 @@ pub enum Tab {
     User,
     Connections,
     Packets,
+    Usage,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 9] = [
         Tab::Apps,
         Tab::Services,
         Tab::Uwp,
@@ -35,6 +37,7 @@ impl Tab {
         Tab::User,
         Tab::Connections,
         Tab::Packets,
+        Tab::Usage,
     ];
 
     pub fn label(self) -> &'static str {
@@ -47,6 +50,7 @@ impl Tab {
             Tab::User => t("User rules"),
             Tab::Connections => t("Connections"),
             Tab::Packets => t("Packets log"),
+            Tab::Usage => t("Usage"),
         }
     }
 
@@ -122,11 +126,18 @@ impl Tab {
             col("Protocol", 80.0, true),
             col("Direction", 90.0, true),
         ];
+        static USAGE: [Column; 4] = [
+            col("Name", 0.0, false),
+            col("Download", 110.0, true),
+            col("Upload", 110.0, true),
+            col("Total", 110.0, true),
+        ];
         match self {
             Tab::Apps | Tab::Services | Tab::Uwp => &APPS,
             Tab::Blocklist | Tab::System | Tab::User => &RULES,
             Tab::Connections => &CONNECTIONS,
             Tab::Packets => &PACKETS,
+            Tab::Usage => &USAGE,
         }
     }
 }
@@ -149,6 +160,7 @@ pub struct Source<'a> {
     pub profile: &'a Profile,
     pub connections: &'a [Endpoint],
     pub packets: &'a [Packet],
+    pub usage: &'a [Program],
     pub query: &'a str,
     pub sort: Sort,
     pub collapsed: &'a HashSet<u8>,
@@ -219,10 +231,10 @@ pub fn build(tab: Tab, src: &Source) -> Vec<Line> {
         };
         return grouped(rules(origin, src), &titles, suffix, src);
     }
-    let mut entries = if tab == Tab::Connections {
-        connections(src)
-    } else {
-        packets(src)
+    let mut entries = match tab {
+        Tab::Connections => connections(src),
+        Tab::Usage => usage(src),
+        _ => packets(src),
     };
     sort(&mut entries, src.sort);
     entries.into_iter().map(|e| Line::Row(e.row)).collect()
@@ -572,6 +584,41 @@ fn packets(src: &Source) -> Vec<Entry> {
             Entry { group: 0, key, row }
         })
         .collect()
+}
+
+fn usage(src: &Source) -> Vec<Entry> {
+    let search = Search::new(src.query);
+    let filenames_only = src.profile.settings.show_filenames_only;
+    let mut out = Vec::new();
+    for (id, program) in src.usage.iter().enumerate() {
+        let name = program.name(filenames_only);
+        if !search.matches(&[name, &program.path]) {
+            continue;
+        }
+        let bytes = program.bytes;
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let (path, generic, hint) = match program.path.as_str() {
+            "" => ("app.exe".into(), true, "Packet headers, and programs that ended before they could be identified".into()),
+            crate::model::SYSTEM_APP => (format!(r"{system}\system32\ntoskrnl.exe"), false, "Windows itself, such as file sharing".into()),
+            path => (path.to_string(), false, path.to_string()),
+        };
+        let row = Row {
+            id,
+            cells: vec![name.to_string(), format_bytes(bytes.down), format_bytes(bytes.up), format_bytes(bytes.total())],
+            check: None,
+            icon: Icon::File { path, generic },
+            fill: None,
+            hint: Some(hint),
+        };
+        let key = match src.sort.column {
+            1 => Key::Num(bytes.down),
+            2 => Key::Num(bytes.up),
+            3 => Key::Num(bytes.total()),
+            _ => text_key(&row, 0),
+        };
+        out.push(Entry { group: 0, key, row });
+    }
+    out
 }
 
 /// 1536 -> "1.5 KB", like `_r_format_bytesize64`.

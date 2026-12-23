@@ -33,7 +33,7 @@ const TICK: Duration = Duration::from_secs(15);
 const TICK_VISIBLE: Duration = Duration::from_secs(2);
 const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 /// Days kept hour by hour. Older days keep one total each.
-const HOURLY_DAYS: i64 = 35;
+pub const HOURLY_DAYS: i64 = 35;
 const KEPT_DAYS: i64 = 2 * 366;
 const HEADER: &str = "firebreak usage 1";
 const FILE: &str = "usage.dat";
@@ -234,6 +234,15 @@ impl History {
         let mut sum = Bucket::default();
         self.buckets(days).for_each(|b| sum.add(b));
         sum
+    }
+
+    /// How to read the traffic of the program at `path`, or of none ("").
+    pub fn find(&self, path: &str) -> Option<Pick> {
+        if path.is_empty() {
+            Some(Pick::Other)
+        } else {
+            self.index.get(&path.to_lowercase()).map(|id| Pick::App(*id))
+        }
     }
 
     /// Path and bytes of every program in `bucket`, then what is left over,

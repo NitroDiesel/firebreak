@@ -1,5 +1,5 @@
 //! Main window with the C build's layout: menu bar, toolbar with the search box
-//! on the right, eight tabs, a grouped report list, and a three-part status bar.
+//! on the right, nine tabs, a grouped report list, and a three-part status bar.
 //! Filter installs run on a worker thread so the list never stalls.
 
 mod dialogs;
@@ -9,6 +9,7 @@ mod monitor;
 mod notify;
 mod shell;
 mod theme;
+mod usage;
 mod view;
 
 use crate::i18n::t;
@@ -34,6 +35,7 @@ use crate::tray::{Tray, TrayCommand, TrayState};
 use theme::Icons;
 use view::Tab;
 
+const TABS: usize = Tab::ALL.len();
 const FIND_ID: &str = "find";
 const NOTICE_SECONDS: u64 = 6;
 /// How long the red-app checks are trusted before the disk is asked again.
@@ -143,9 +145,9 @@ pub struct FirebreakApp {
     files: FileIcons,
     tab: Tab,
     query: String,
-    sorts: [Sort; 8],
-    collapsed: [HashSet<u8>; 8],
-    selected: [Option<usize>; 8],
+    sorts: [Sort; TABS],
+    collapsed: [HashSet<u8>; TABS],
+    selected: [Option<usize>; TABS],
     lines: Vec<Line>,
     /// Measured column widths for Autosize columns, refreshed after each rebuild.
     auto_widths: Vec<f32>,
@@ -190,6 +192,9 @@ pub struct FirebreakApp {
     inspector: inspect::Inspector,
     monitor: monitor::Monitor,
     usage: crate::usage::Usage,
+    /// `Usage::version` the Usage tab was last drawn from.
+    usage_seen: u64,
+    usage_panel: usage::Panel,
     resolver: monitor::Resolver,
     /// Lowercase paths of apps with an established connection.
     connected: HashSet<String>,
@@ -270,9 +275,9 @@ impl FirebreakApp {
             files: FileIcons::default(),
             tab: Tab::Apps,
             query: String::new(),
-            sorts: [sort; 8],
+            sorts: [sort; TABS],
             collapsed: Default::default(),
-            selected: [None; 8],
+            selected: [None; TABS],
             lines: Vec::new(),
             auto_widths: Vec::new(),
             widths_stale: true,
@@ -304,6 +309,8 @@ impl FirebreakApp {
             inspector: inspect::Inspector::spawn(ctx.clone()),
             monitor: monitor::Monitor::spawn(ctx.clone(), trace.clone(), network_monitor, show_waiting),
             usage: crate::usage::Usage::spawn(ctx.clone(), trace),
+            usage_seen: 0,
+            usage_panel: usage::Panel::default(),
             resolver: monitor::Resolver::spawn(ctx.clone()),
             connected: HashSet::new(),
             invalid: HashMap::new(),
@@ -323,6 +330,8 @@ impl FirebreakApp {
         };
         // Packets log sorts newest first, as in the C build.
         app.sorts[Tab::Packets.index()] = Sort { column: 1, descending: true };
+        // Usage sorts by total, most first.
+        app.sorts[Tab::Usage.index()] = Sort { column: 3, descending: true };
         // Last tab and sort order (CurrentTab, SortColumn, SortIsDescending).
         for (sort, saved) in app.sorts.iter_mut().zip(app.profile.settings.sorts.split(',')) {
             if let Some((column, desc)) = saved.split_once(':') {
@@ -495,11 +504,16 @@ impl FirebreakApp {
                 self.resolver.ask(ip);
             }
         }
+        if self.tab == Tab::Usage {
+            self.usage_panel.refresh(&self.usage, s, self.admin);
+            self.selected[index] = self.usage_panel.picked_row();
+        }
         let hosts = if s.resolve_hostnames { self.resolver.hosts() } else { Default::default() };
         let source = view::Source {
             profile: &self.profile,
             connections: &self.connections,
             packets: &self.packets,
+            usage: &self.usage_panel.programs,
             query: &self.query,
             sort: self.sorts[index],
             collapsed: &self.collapsed[index],
@@ -1043,12 +1057,20 @@ impl FirebreakApp {
     /// Pass the usage settings to the counter, and its limit warnings on.
     fn sync_usage(&mut self) {
         let s = &self.profile.settings;
-        self.usage.configure(crate::usage::Config {
-            on: s.usage,
-            visible: false,
-            month_start: s.usage_month_start,
-            limit_gb: s.usage_limit_gb,
-        });
+        // Not while Settings is open: a limit on its way from 0 to 500 GB would warn at 1.
+        if !matches!(self.dialog, Some(Dialog::Settings)) {
+            self.usage.configure(crate::usage::Config {
+                on: s.usage,
+                visible: self.tab == Tab::Usage && !self.in_tray,
+                month_start: s.usage_month_start,
+                limit_gb: s.usage_limit_gb,
+            });
+        }
+        if self.tab == Tab::Usage {
+            let version = self.usage.version();
+            self.dirty |= version != self.usage_seen;
+            self.usage_seen = version;
+        }
         if let Some(warning) = self.usage.take_warning() {
             let used = view::format_bytes(warning.used);
             let limit = warning.limit_gb;
@@ -1274,9 +1296,18 @@ impl FirebreakApp {
                 rule.enabled = !rule.enabled;
             }
         } else {
+            if self.tab == Tab::Usage {
+                self.pick_program(None);
+            }
             return;
         }
         self.changed();
+    }
+
+    /// Show one row of the Usage tab in its graph, or all of them.
+    fn pick_program(&mut self, row: Option<usize>) {
+        self.usage_panel.pick_row(row);
+        self.dirty = true;
     }
 
     fn open(&mut self, id: usize) {
@@ -1340,10 +1371,20 @@ impl FirebreakApp {
                 .packets
                 .get(id)
                 .map(|p| format!("{}\t{}\t{}", p.path, p.local(), p.remote())),
+            Tab::Usage => self.usage_panel.programs.get(id).map(|p| {
+                let bytes = [p.bytes.down, p.bytes.up, p.bytes.total()].map(view::format_bytes);
+                format!("{}\t{}", p.name(false), bytes.join("\t"))
+            }),
         }
     }
 
     fn explore(&self, id: usize) {
+        if self.tab == Tab::Usage {
+            if let Some(program) = self.usage_panel.programs.get(id).filter(|p| p.path.contains('\\')) {
+                shell::reveal(&program.path);
+            }
+            return;
+        }
         if self.tab.app_kind().is_none() {
             return;
         }
@@ -1487,6 +1528,9 @@ impl FirebreakApp {
         };
         self.selected[self.tab.index()] = Some(rows[next].1);
         self.scroll_to = Some(rows[next].0);
+        if self.tab == Tab::Usage {
+            self.pick_program(Some(rows[next].1));
+        }
     }
 
     // ---- panels --------------------------------------------------------
@@ -1826,11 +1870,11 @@ impl FirebreakApp {
                                 ui.painter().layout_no_wrap(tab.label().into(), font, theme::text())
                             })
                             .collect();
-                        // Tighten the padding so all eight tabs fit at the minimum window width.
+                        // Tighten the padding so every tab fits at the minimum window width.
                         let text: f32 = galleys.iter().map(|g| g.size().x).sum();
                         let spacing = ui.spacing().item_spacing.x * (Tab::ALL.len() - 1) as f32;
                         let room = (ui.available_width() - text - spacing) / Tab::ALL.len() as f32;
-                        let padding = room.clamp(10.0, 26.0);
+                        let padding = room.clamp(6.0, 26.0);
                         for (tab, galley) in Tab::ALL.into_iter().zip(galleys) {
                             let selected = tab == self.tab;
                             let (rect, response) =
@@ -2026,6 +2070,9 @@ impl FirebreakApp {
         let output = egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::surface()))
             .show(ctx, |ui| {
+                if self.tab == Tab::Usage && self.usage_panel.show(ui, self.accent) {
+                    self.dirty = true;
+                }
                 let mut art = list::Art {
                     icons: &self.icons,
                     files: &mut self.files,
@@ -2050,7 +2097,8 @@ impl FirebreakApp {
             if sort.column == column {
                 sort.descending = !sort.descending;
             } else {
-                *sort = Sort { column, descending: false };
+                // Numbers on the Usage tab start from the largest.
+                *sort = Sort { column, descending: self.tab == Tab::Usage && column > 0 };
             }
             self.dirty = true;
         }
@@ -2061,7 +2109,13 @@ impl FirebreakApp {
             }
             self.dirty = true;
         }
-        if let Some(id) = output.clicked {
+        if self.tab == Tab::Usage {
+            // A click shows one program in the graph, and a second click all of them.
+            if let Some((id, response)) = output.rows.iter().find(|(_, response)| response.clicked()) {
+                let picked = self.usage_panel.picked_row() == Some(*id) && !response.double_clicked();
+                self.pick_program((!picked).then_some(*id));
+            }
+        } else if let Some(id) = output.clicked {
             self.selected[index] = Some(id);
         }
         if let Some(id) = output.toggled {
@@ -2104,6 +2158,8 @@ impl FirebreakApp {
             Tab::User => "No user rules. Use + in the toolbar to create one.".into(),
             Tab::Apps => "No apps yet. Apps appear here when they first connect, or use File > Add app.".into(),
             Tab::Services | Tab::Uwp => "None found on this computer.".into(),
+            Tab::Usage if !self.admin => "Usage per app needs administrator rights.".into(),
+            Tab::Usage => "No app has used the network in this period.".into(),
             _ => "No rules in this group.".into(),
         }
     }
@@ -2196,10 +2252,20 @@ impl FirebreakApp {
                 ui.close_menu();
                 self.ask_delete(id);
             }
-        } else if ui.add(egui::Button::new(t("Copy")).shortcut_text("Ctrl+C")).clicked() {
-            ui.close_menu();
-            if let Some(text) = self.copy_text(id) {
-                ui.ctx().copy_text(text);
+        } else {
+            let on_disk = |p: &usage::Program| p.path.contains('\\');
+            if self.tab == Tab::Usage
+                && self.usage_panel.programs.get(id).is_some_and(on_disk)
+                && ui.add(egui::Button::new(t("Open containing folder")).shortcut_text("Ctrl+E")).clicked()
+            {
+                ui.close_menu();
+                self.explore(id);
+            }
+            if ui.add(egui::Button::new(t("Copy")).shortcut_text("Ctrl+C")).clicked() {
+                ui.close_menu();
+                if let Some(text) = self.copy_text(id) {
+                    ui.ctx().copy_text(text);
+                }
             }
         }
     }
@@ -2260,6 +2326,10 @@ impl FirebreakApp {
                 self.notify(err, true);
                 true
             }
+            Effect::Ask(ask) => {
+                dialog = Dialog::Confirm(ask);
+                true
+            }
             Effect::SaveRule(rule, index) => {
                 match index {
                     Some(i) if i < self.profile.rules.len() => self.profile.rules[i] = *rule,
@@ -2278,6 +2348,11 @@ impl FirebreakApp {
                     Ask::Filters(enable) => self.set_filters(enable, temporary),
                     Ask::PurgeUnused(_) => self.purge_unused(),
                     Ask::ClearLog => self.clear_log(),
+                    Ask::ClearUsage => {
+                        self.usage.clear();
+                        self.dirty = true;
+                        self.notify("Usage history cleared.", false);
+                    }
                     Ask::Delete(id) => self.delete(id),
                     Ask::CloseWithTimers(_) => self.end_timers_and_close(ctx),
                     Ask::Exit => {

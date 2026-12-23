@@ -4,7 +4,10 @@
 use eframe::egui::{Color32, ColorImage};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{FILETIME, HWND, SYSTEMTIME};
-use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_NOSECONDS};
+use windows::Win32::Globalization::{
+    GetDateFormatEx, GetTimeFormatEx, DATE_MONTHDAY, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, TIME_NOMINUTESORSECONDS,
+    TIME_NOSECONDS,
+};
 use windows::Win32::Graphics::Gdi::{
     DeleteObject, GetDC, GetDIBits, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
@@ -151,6 +154,34 @@ pub fn format_time(unix: u64) -> String {
         GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&local), PCWSTR::null(), Some(&mut time));
         format!("{} {}", utf16_prefix(&date), utf16_prefix(&time))
     }
+}
+
+/// "December 23" in the user's locale. `day` counts from 1970-01-01.
+pub fn month_day(day: i64) -> String {
+    format_day(day, DATE_MONTHDAY, None)
+}
+
+/// "Wed 23" in the user's language.
+pub fn weekday(day: i64) -> String {
+    format_day(day, ENUM_DATE_FORMATS_FLAGS(0), Some("ddd d"))
+}
+
+fn format_day(day: i64, flags: ENUM_DATE_FORMATS_FLAGS, format: Option<&str>) -> String {
+    let (year, month, date) = crate::usage::civil(day);
+    let time = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: date as u16, ..Default::default() };
+    let format = format.map(wide);
+    let format = format.as_ref().map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr()));
+    let mut text = [0u16; 64];
+    unsafe { GetDateFormatEx(PCWSTR::null(), flags, Some(&time), format, Some(&mut text), PCWSTR::null()) };
+    utf16_prefix(&text)
+}
+
+/// "2 PM" or "14" in the user's locale.
+pub fn hour(hour: i64) -> String {
+    let time = SYSTEMTIME { wYear: 2000, wMonth: 1, wDay: 1, wHour: hour as u16, ..Default::default() };
+    let mut text = [0u16; 32];
+    unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOMINUTESORSECONDS, Some(&time), PCWSTR::null(), Some(&mut text)) };
+    utf16_prefix(&text)
 }
 
 /// 32px shell icon for a file. With `generic`, the icon for its extension only.

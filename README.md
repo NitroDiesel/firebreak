@@ -29,6 +29,7 @@
 - [Filtering](#filtering)
 - [Rules](#rules)
 - [Connections and logs](#connections-and-logs)
+- [Network usage](#network-usage)
 - [Settings and profile](#settings-and-profile)
 - [Command line](#command-line)
 - [Uninstall](#uninstall)
@@ -88,6 +89,7 @@ Filters keep working when Firebreak is closed or not running at all. To stop fil
 - simplewall's internal blocklist for Microsoft telemetry, updates, and apps, from [WindowsSpyBlocker](https://crazymax.dev/WindowsSpyBlocker/).
 - Timers that allow an app for a set time, then block it again.
 - A live Connections tab with download and upload speeds per connection, and a Packets log of blocked connections.
+- A Usage tab with the data used today, this week, and this month, a graph, and the share of each app, with an optional monthly limit.
 - Stealth mode, so port scans get no reply.
 - Boot-time filters, so the PC is protected before the firewall engine starts.
 - Digital signature checks for every app, and optional file hash checks that block an app again if its file changes.
@@ -99,7 +101,7 @@ Filters keep working when Firebreak is closed or not running at all. To stop fil
 
 ## The window
 
-The layout follows simplewall: a menu bar (File, Edit, View, Settings, Blocklist, Help), a toolbar, and a search box on the right. Below them are the tabs **Apps**, **Services**, **UWP apps**, **Blocklist**, **System rules**, **User rules**, **Connections**, and **Packets log**. The status bar shows whether filters are on, how many apps are unused, and how many have a timer.
+The layout follows simplewall: a menu bar (File, Edit, View, Settings, Blocklist, Help), a toolbar, and a search box on the right. Below them are the tabs **Apps**, **Services**, **UWP apps**, **Blocklist**, **System rules**, **User rules**, **Connections**, **Packets log**, and **Usage**. The status bar shows whether filters are on, how many apps are unused, and how many have a timer.
 
 **Toolbar buttons**, from left to right:
 
@@ -306,6 +308,24 @@ An IPv6 block is written the same way, as an address and a prefix length from 0 
 - **Log to file** writes simplewall's CSV columns to `%USERPROFILE%\firebreak.csv`. The file starts over at a size limit, 1 MB by default.
 - Port scans dropped by stealth mode are left out of both logs unless you turn that off.
 
+## Network usage
+
+The **Usage** tab shows how much data this PC has downloaded and uploaded.
+
+- **Today**, **This week**, and **This month** show their totals. Click one to see its graph and its apps, and use the arrows to go back to earlier days, weeks, or months.
+- The list shows what each app downloaded and uploaded. Click an app to see only its traffic in the graph, and click it again for everything.
+- Settings > Usage has the day your month begins on, to match a billing cycle, and a monthly limit in GB. Firebreak warns once at 80% of the limit and once at 100%.
+
+What is counted:
+
+- **Only the time Firebreak runs**, in the window or in the tray. Turn on Settings > General > "Load on system startup" to count from sign-in. Your provider also counts what other devices use, and what this PC used while Firebreak was closed.
+- Totals come from the counters of your physical network adapters (Ethernet, Wi-Fi, mobile), so they include packet headers and resent packets.
+- Usage per app needs administrator rights. What cannot be matched to an app, mostly packet headers, is listed as "Other traffic".
+- Traffic with your local network is left out. Without administrator rights it cannot be told apart, and is included.
+- With a VPN, the list shows an app's traffic twice: once for the app and once for the VPN program that carries it. The totals count it once.
+
+Usage is kept by the hour for 35 days and by the day for two years, in `usage.dat` next to the profile. It records which programs used the network and how much, not where they connected. Settings > Usage > "Clear usage history" deletes it, and "Count network usage" turns counting off.
+
 ## Settings and profile
 
 Your apps, rules, and settings are saved in `%ProgramData%\Firebreak\profile.xml`. Only administrators can change that folder. It stays the same when Administrator Protection runs the elevated app under a separate account.
@@ -432,6 +452,7 @@ New in Firebreak:
 - A new interface, with dark and light themes, the Windows accent color, and keyboard focus that is visible.
 - Closing the window keeps Firebreak running in the tray.
 - Download and upload speeds on the Connections tab.
+- A Usage tab that keeps a history of the data used, in total and per app.
 - Filters are installed on a background thread, so the window doesn't freeze while 1,500 blocklist rules are applied.
 - Settings are kept in `%ProgramData%`, so they survive Administrator Protection.
 - Allow local network (LAN), as a single option.
@@ -472,6 +493,7 @@ Firebreak checks for a newer release once a day. Help > Check for updates checks
 | `db.c`, `profile.c`: internal rules, blocklist, the user profile, compressed and encrypted profiles | `src/profile.rs`, `src/swc.rs` |
 | `helper.c`: signatures and file hashes | `src/security.rs` |
 | `network.c`: the connection monitor | `src/log.rs`, `src/ui/monitor.rs` |
+| `udpstats.c`: UDP traffic, and in Firebreak the usage per app | `src/nettrace.rs` |
 | Rule syntax | `src/rules.rs` |
 | Apps, services, and Store apps | `src/apps.rs` |
 | Tray icon | `src/tray.rs` |
