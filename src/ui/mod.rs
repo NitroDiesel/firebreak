@@ -1709,10 +1709,9 @@ impl FirebreakApp {
 
     fn set_log_ui(&mut self, on: bool) {
         self.profile.settings.log_ui = on;
+        // `sync_events` turns event collection on or off next frame. Notifications
+        // and the log file use the same events, so this switch alone cannot.
         self.save();
-        if let Err(err) = wfp::set_event_collection(on) {
-            self.notify(err, true);
-        }
         if self.tab == Tab::Packets {
             self.load_packets();
         }
