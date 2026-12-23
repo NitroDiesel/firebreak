@@ -52,6 +52,11 @@ impl Endpoint {
     pub fn is_live(&self) -> bool {
         self.state == "Established" && self.remote_ip.is_some_and(|ip| !ip.is_loopback() && !ip.is_unspecified())
     }
+
+    /// The same socket in a later reading; its state and byte counts may differ.
+    pub fn same_connection(&self, other: &Endpoint) -> bool {
+        self.pid == other.pid && self.proto == other.proto && self.local == other.local && self.remote == other.remote
+    }
 }
 
 /// Every TCP connection in any state, and every UDP endpoint.
