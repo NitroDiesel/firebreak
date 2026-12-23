@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use crate::log::Endpoint;
-use crate::model::{protocol_label, query_matches, AppItem, AppKind, Profile, Rule, RuleAction, RuleOrigin};
+use crate::model::{protocol_label, AppItem, AppKind, Profile, Rule, RuleAction, RuleOrigin, Search};
 use crate::netevents::Packet;
 
 use super::list::{Column, Icon, Line, Row, Sort};
@@ -291,10 +291,11 @@ fn apps(kind: AppKind, src: &Source) -> Vec<Entry> {
         .unwrap_or_else(|_| r"C:\Windows".into())
         .to_lowercase();
     let filenames_only = profile.settings.show_filenames_only;
+    let search = Search::new(src.query);
     let mut out = Vec::new();
     for (id, app) in profile.apps.iter().enumerate() {
         if !app_on_tab(app, kind)
-            || !query_matches(src.query, false, &[&app.display_name, &app.path, &app.comment])
+            || !search.matches(&[&app.display_name, &app.path, &app.comment])
         {
             continue;
         }
@@ -409,10 +410,11 @@ fn apps(kind: AppKind, src: &Source) -> Vec<Entry> {
 }
 
 fn rules(origin: RuleOrigin, src: &Source) -> Vec<Entry> {
+    let search = Search::new(src.query);
     let mut out = Vec::new();
     for (id, rule) in src.profile.rules.iter().enumerate() {
         if !rule_on_tab(rule, origin)
-            || !query_matches(src.query, false, &[&rule.name, &rule.remote, &rule.local])
+            || !search.matches(&[&rule.name, &rule.remote, &rule.local])
         {
             continue;
         }
@@ -482,6 +484,7 @@ fn rule_hint(rule: &Rule, valid: bool) -> String {
 }
 
 fn connections(src: &Source) -> Vec<Entry> {
+    let search = Search::new(src.query);
     src.connections
         .iter()
         .enumerate()
@@ -492,7 +495,7 @@ fn connections(src: &Source) -> Vec<Entry> {
                 .unwrap_or_default();
             (id, c, host)
         })
-        .filter(|(_, c, host)| query_matches(src.query, false, &[&c.name, &c.path, &c.local, &c.remote, host, c.proto]))
+        .filter(|(_, c, host)| search.matches(&[&c.name, &c.path, &c.local, &c.remote, host, c.proto]))
         .map(|(id, c, host)| {
             let icon = if c.path.contains('\\') {
                 Icon::File { path: c.path.clone(), generic: false }
@@ -540,10 +543,11 @@ fn connections(src: &Source) -> Vec<Entry> {
 }
 
 fn packets(src: &Source) -> Vec<Entry> {
+    let search = Search::new(src.query);
     src.packets
         .iter()
         .enumerate()
-        .filter(|(_, p)| query_matches(src.query, false, &[&p.path, &p.local(), &p.remote()]))
+        .filter(|(_, p)| search.matches(&[&p.path, &p.local(), &p.remote()]))
         .map(|(id, p)| {
             let row = Row {
                 id,
