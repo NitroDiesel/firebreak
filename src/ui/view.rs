@@ -598,7 +598,7 @@ fn usage(src: &Source) -> Vec<Entry> {
         let bytes = program.bytes;
         let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let (path, generic, hint) = match program.path.as_str() {
-            "" => ("app.exe".into(), true, "Packet headers, and programs that ended before they could be identified".into()),
+            "" => ("app.exe".into(), true, "Packet headers, network announcements, and programs that ended before they could be identified".into()),
             crate::model::SYSTEM_APP => (format!(r"{system}\system32\ntoskrnl.exe"), false, "Windows itself, such as file sharing".into()),
             path => (path.to_string(), false, path.to_string()),
         };

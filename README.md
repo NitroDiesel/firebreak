@@ -320,7 +320,7 @@ What is counted:
 
 - **Only the time Firebreak runs**, in the window or in the tray. Turn on Settings > General > "Load on system startup" to count from sign-in. Your provider also counts what other devices use, and what this PC used while Firebreak was closed.
 - Totals come from the counters of your physical network adapters (Ethernet, Wi-Fi, mobile), so they include packet headers and resent packets.
-- Usage per app needs administrator rights. What cannot be matched to an app, mostly packet headers, is listed as "Other traffic".
+- Usage per app needs administrator rights. What cannot be matched to an app, mostly packet headers and network announcements, is listed as "Other traffic".
 - Traffic with your local network is left out. Without administrator rights it cannot be told apart, and is included.
 - With a VPN, the list shows an app's traffic twice: once for the app and once for the VPN program that carries it. The totals count it once.
 
