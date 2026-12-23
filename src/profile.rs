@@ -3,6 +3,7 @@
 //! The user profile is plain XML written by this port.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use quick_xml::events::{BytesStart, Event};
@@ -109,10 +110,7 @@ fn from_user_text(text: Option<&str>) -> Profile {
 }
 
 pub fn save(profile: &Profile) -> Result<PathBuf, String> {
-    let path = user_path().ok_or_else(|| "could not resolve a profile directory".to_string())?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
+    let path = data_dir()?.join("profile.xml");
     // Keep a day-old copy to fall back to (IsBackupProfile).
     let backup = backup_path(&path);
     let stale = fs::metadata(&backup)
@@ -125,9 +123,38 @@ pub fn save(profile: &Profile) -> Result<PathBuf, String> {
     let temp = path.with_extension("xml.tmp");
     let format = crate::swc::Format::from_setting(profile.settings.profile_type);
     let bytes = crate::swc::encode(&write_user(profile), format)?;
-    fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-    fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+    replace_file(&path, &temp, &bytes)?;
     Ok(path)
+}
+
+/// The profile's folder, created if needed. Under %ProgramData% only
+/// administrators may write to it; an elevated run makes sure of that once.
+pub fn data_dir() -> Result<PathBuf, String> {
+    static RESTRICTED: std::sync::Once = std::sync::Once::new();
+    let path = user_path().ok_or_else(|| "could not resolve a profile directory".to_string())?;
+    let dir = path.parent().ok_or_else(|| "could not resolve a profile directory".to_string())?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if !is_portable() && crate::wfp::is_admin() {
+        RESTRICTED.call_once(|| {
+            let _ = crate::security::restrict_to_admins(dir);
+        });
+    }
+    Ok(dir.to_path_buf())
+}
+
+/// Write `temp` and move it over `path`. A leftover `temp` is deleted, not
+/// reused: it may belong to a user without administrator rights, who would
+/// then own the finished file.
+fn replace_file(path: &Path, temp: &Path, bytes: &[u8]) -> Result<(), String> {
+    let _ = fs::remove_file(temp);
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(temp).map_err(|e| e.to_string())?;
+    let result = file.write_all(bytes);
+    drop(file);
+    let result = result.and_then(|_| fs::rename(temp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result.map_err(|e| e.to_string())
 }
 
 /// Where new settings are written.
@@ -703,6 +730,19 @@ mod tests {
         let again = from_user_text(Some(&write_user(&profile)));
         assert_eq!(dns(&again).apps, dns(&profile).apps);
         assert!(!dns(&again).enabled);
+    }
+
+    #[test]
+    fn a_leftover_temp_file_does_not_survive_a_save() {
+        let dir = std::env::temp_dir().join(format!("firebreak-replace-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (path, temp) = (dir.join("profile.xml"), dir.join("profile.xml.tmp"));
+        fs::write(&path, "old").unwrap();
+        fs::write(&temp, "left behind, and longer than the new one").unwrap();
+        replace_file(&path, &temp, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(!temp.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
