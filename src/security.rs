@@ -135,6 +135,43 @@ unsafe fn signer_name(state: HANDLE) -> Option<String> {
     (len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
 }
 
+/// Give a folder to administrators: they and Windows have full control, other
+/// users can read. New folders in %ProgramData% let every user add files, and
+/// whoever creates a file there keeps control of it.
+pub fn restrict_to_admins(dir: &std::path::Path) -> Result<(), String> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    };
+    use windows::Win32::Security::{
+        GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    };
+    // A link would apply this to a folder someone else chose.
+    if std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_symlink() {
+        return Err(format!("{} is a link, not a folder.", dir.display()));
+    }
+    // Owner Administrators; nothing inherited from %ProgramData%.
+    let sddl = wide("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)");
+    let path = wide(&dir.to_string_lossy());
+    unsafe {
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl.as_ptr()), SDDL_REVISION_1, &mut sd, None)
+            .map_err(|e| e.to_string())?;
+        let (mut owner, mut dacl) = (PSID::default(), std::ptr::null_mut::<ACL>());
+        let (mut present, mut defaulted) = (BOOL::default(), BOOL::default());
+        let result = GetSecurityDescriptorOwner(sd, &mut owner, &mut defaulted)
+            .and_then(|_| GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted))
+            .and_then(|_| {
+                let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+                SetNamedSecurityInfoW(PCWSTR(path.as_ptr()), SE_FILE_OBJECT, what, Some(owner), None, Some(dacl), None).ok()
+            });
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        result.map_err(|e| e.to_string())
+    }
+}
+
 /// SHA-256 of a file as uppercase hex, like `_r_crypt_getfilehash`.
 pub fn file_sha256(path: &str) -> Option<String> {
     use windows::Win32::Security::Cryptography::{
@@ -178,6 +215,44 @@ mod tests {
         for name in ["notepad.exe", "explorer.exe"] {
             let signer = signer(&format!(r"{root}\{}", if name == "notepad.exe" { r"system32\notepad.exe" } else { name }), false);
             assert!(signer.as_deref().is_some_and(|s| s.contains("Microsoft")), "{name}: {signer:?}");
+        }
+    }
+
+    /// Setting the owner needs administrator rights, which CI has.
+    #[test]
+    fn a_restricted_folder_is_only_writable_by_administrators() {
+        if !crate::wfp::is_admin() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("firebreak-acl-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        restrict_to_admins(&dir).unwrap();
+        let file = dir.join("profile.xml");
+        std::fs::write(&file, "x").unwrap();
+        for path in [&dir, &file] {
+            let sddl = sddl_of(path);
+            assert!(sddl.starts_with("O:BA"), "{sddl}");
+            assert_eq!(sddl.matches("(A;").count(), 3, "{sddl}");
+            // Read and execute, and nothing more, for Users.
+            assert!(sddl.contains(";0x1200a9;;;BU)"), "{sddl}");
+            assert!(sddl.contains(";FA;;;SY)") && sddl.contains(";FA;;;BA)"), "{sddl}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn sddl_of(path: &std::path::Path) -> String {
+        use windows::Win32::Security::Authorization::{
+            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        };
+        use windows::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+        let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        let path = wide(&path.to_string_lossy());
+        unsafe {
+            let mut sd = PSECURITY_DESCRIPTOR::default();
+            GetNamedSecurityInfoW(PCWSTR(path.as_ptr()), SE_FILE_OBJECT, what, None, None, None, None, &mut sd).ok().unwrap();
+            let mut text = windows::core::PWSTR::null();
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, what, &mut text, None).unwrap();
+            text.to_string().unwrap()
         }
     }
 

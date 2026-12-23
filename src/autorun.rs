@@ -134,7 +134,9 @@ fn create_task(name: &str, at_logon: bool, args: &str) -> Result<(), String> {
         _ => return Err("Could not determine the current user.".into()),
     };
     let xml = task_xml(&exe.to_string_lossy(), args, &dir, &user, at_logon);
-    let path = std::env::temp_dir().join(format!("{name}.xml"));
+    // Not %TEMP%: a program without administrator rights could swap the file
+    // before schtasks reads it, and have its own command run elevated.
+    let path = crate::profile::data_dir()?.join(format!("{name}.xml"));
     // Task Scheduler expects UTF-16 with a byte order mark.
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
