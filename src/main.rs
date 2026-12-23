@@ -12,14 +12,15 @@ mod log;
 mod model;
 mod i18n;
 mod netevents;
+mod nettrace;
 mod profile;
 mod rules;
 mod security;
 mod swc;
 mod tray;
-mod udptrace;
 mod ui;
 mod update;
+mod usage;
 mod wufix;
 mod wfp;
 

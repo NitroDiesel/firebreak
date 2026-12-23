@@ -28,8 +28,8 @@ use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEM
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
-    ITaskbarList, Shell_NotifyIconW, TaskbarList, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+    ITaskbarList, Shell_NotifyIconW, TaskbarList, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW,
@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, SC_MINIMIZE, SC_RESTORE, SM_CXICON,
     SM_CXSMICON, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_DESTROY, WM_LBUTTONDBLCLK, WM_NULL, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_NULL, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use crate::apps::wide;
@@ -57,6 +57,8 @@ const WM_REFRESH: u32 = WM_APP + 3;
 const WM_MAIN: u32 = WM_APP + 4;
 /// Remove the icon and end the tray thread, when the app exits.
 const WM_DESTROY_TRAY: u32 = WM_APP + 5;
+/// Show `Shared::warning` as a notification from the icon.
+const WM_WARN: u32 = WM_APP + 6;
 
 /// While the window is in the tray, its memory (mostly the graphics driver's)
 /// goes back to Windows: shortly after hiding, then again whenever alerts or
@@ -110,6 +112,7 @@ struct Shared {
     ctx: egui::Context,
     state: Mutex<TrayState>,
     main: AtomicIsize,
+    warning: Mutex<String>,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -127,6 +130,7 @@ impl Tray {
                 ctx,
                 state: Mutex::new(state),
                 main: AtomicIsize::new(0),
+                warning: Mutex::new(String::new()),
             })
             .ok()?;
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -173,6 +177,14 @@ impl Tray {
 
     pub fn show_main(&self) {
         self.post(WM_MAIN, 0);
+    }
+
+    /// A Windows notification from the tray icon.
+    pub fn warn(&self, text: &str) {
+        if let Some(shared) = SHARED.get() {
+            *shared.warning.lock().unwrap() = text.to_string();
+            self.post(WM_WARN, 0);
+        }
     }
 
     fn post(&self, msg: u32, wparam: usize) {
@@ -308,6 +320,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // Setup and Windows Installer close a running copy this way before replacing it.
             let _ = shared.tx.lock().unwrap().send(TrayCommand::Quit);
             shared.ctx.request_repaint();
+            LRESULT(0)
+        }
+        WM_WARN => {
+            let mut data = icon_data(hwnd);
+            data.uFlags = NIF_INFO;
+            data.dwInfoFlags = NIIF_WARNING;
+            let text = shared.warning.lock().unwrap().clone();
+            for (slot, ch) in data.szInfoTitle.iter_mut().zip("Firebreak".encode_utf16()) {
+                *slot = ch;
+            }
+            for (slot, ch) in data.szInfo.iter_mut().zip(text.encode_utf16().take(255)) {
+                *slot = ch;
+            }
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+            LRESULT(0)
+        }
+        // Windows is shutting down or signing out, and ends the program after this.
+        WM_ENDSESSION if wparam.0 != 0 => {
+            crate::usage::save_now();
             LRESULT(0)
         }
         WM_DESTROY_TRAY => {

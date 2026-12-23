@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::log::{self, Endpoint, Traffic};
-use crate::udptrace::UdpTrace;
+use crate::nettrace::{Client, NetTrace};
 
 const PERIOD: Duration = Duration::from_secs(2);
 
@@ -36,7 +36,7 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    pub fn spawn(ctx: egui::Context, enabled: bool, show_waiting: bool) -> Self {
+    pub fn spawn(ctx: egui::Context, trace: Arc<NetTrace>, enabled: bool, show_waiting: bool) -> Self {
         let (tx, rx) = channel();
         let switches = Arc::new(Switches::default());
         switches.enabled.store(enabled, Ordering::Relaxed);
@@ -44,20 +44,14 @@ impl Monitor {
         let on = switches.clone();
         std::thread::spawn(move || {
             let mut last: Vec<Endpoint> = Vec::new();
-            let mut udp: Option<UdpTrace> = None;
             let mut previous: HashMap<String, (u64, u64, Instant)> = HashMap::new();
             loop {
-                let want_udp = on.udp_stats.load(Ordering::Relaxed);
-                if want_udp && udp.is_none() {
-                    udp = UdpTrace::start().ok();
-                } else if !want_udp {
-                    udp = None;
-                }
+                let udp = on.udp_stats.load(Ordering::Relaxed);
+                trace.want(Client::Sockets, udp);
                 if on.enabled.load(Ordering::Relaxed) {
                     let tcp = on.tcp_stats.load(Ordering::Relaxed);
                     let mut rows = log::connections(on.show_waiting.load(Ordering::Relaxed), tcp);
-                    if let Some(trace) = &udp {
-                        let totals = trace.totals();
+                    if let Some(totals) = udp.then(|| trace.sockets()).flatten() {
                         for row in rows.iter_mut().filter(|r| r.proto.starts_with("udp")) {
                             row.bytes = Some(totals.get(&(row.pid, row.local_port)).copied().unwrap_or_default());
                         }

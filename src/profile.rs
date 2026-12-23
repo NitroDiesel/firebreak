@@ -146,7 +146,7 @@ pub fn data_dir() -> Result<PathBuf, String> {
 /// Write `temp` and move it over `path`. A leftover `temp` is deleted, not
 /// reused: it may belong to a user without administrator rights, who would
 /// then own the finished file.
-fn replace_file(path: &Path, temp: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn replace_file(path: &Path, temp: &Path, bytes: &[u8]) -> Result<(), String> {
     let _ = fs::remove_file(temp);
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(temp).map_err(|e| e.to_string())?;
     let result = file.write_all(bytes);
