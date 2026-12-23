@@ -189,6 +189,7 @@ pub struct FirebreakApp {
     /// Signature and hash checks.
     inspector: inspect::Inspector,
     monitor: monitor::Monitor,
+    usage: crate::usage::Usage,
     resolver: monitor::Resolver,
     /// Lowercase paths of apps with an established connection.
     connected: HashSet<String>,
@@ -261,6 +262,7 @@ impl FirebreakApp {
         if let (Some(tray), Some(hwnd)) = (&tray, main_hwnd(cc)) {
             tray.set_main_window(hwnd);
         }
+        let trace = std::sync::Arc::new(crate::nettrace::NetTrace::default());
         let mut app = Self {
             profile,
             accent,
@@ -300,7 +302,8 @@ impl FirebreakApp {
             dark,
             window_size: None,
             inspector: inspect::Inspector::spawn(ctx.clone()),
-            monitor: monitor::Monitor::spawn(ctx.clone(), network_monitor, show_waiting),
+            monitor: monitor::Monitor::spawn(ctx.clone(), trace.clone(), network_monitor, show_waiting),
+            usage: crate::usage::Usage::spawn(ctx.clone(), trace),
             resolver: monitor::Resolver::spawn(ctx.clone()),
             connected: HashSet::new(),
             invalid: HashMap::new(),
@@ -1034,6 +1037,30 @@ impl FirebreakApp {
         }
         if self.resolver.changed() && self.tab == Tab::Connections {
             self.dirty = true;
+        }
+    }
+
+    /// Pass the usage settings to the counter, and its limit warnings on.
+    fn sync_usage(&mut self) {
+        let s = &self.profile.settings;
+        self.usage.configure(crate::usage::Config {
+            on: s.usage,
+            visible: false,
+            month_start: s.usage_month_start,
+            limit_gb: s.usage_limit_gb,
+        });
+        if let Some(warning) = self.usage.take_warning() {
+            let used = view::format_bytes(warning.used);
+            let limit = warning.limit_gb;
+            let text = if warning.level >= 100 {
+                format!("This month's {limit} GB limit is reached: {used} used.")
+            } else {
+                format!("{}% of this month's {limit} GB limit is used: {used}.", warning.level)
+            };
+            if let Some(tray) = self.tray.as_ref().filter(|_| self.in_tray) {
+                tray.warn(&text);
+            }
+            self.notify(text, true);
         }
     }
 
@@ -2289,6 +2316,7 @@ impl eframe::App for FirebreakApp {
             (s.window_width, s.window_height) = (size.x.round() as u64, size.y.round() as u64);
         }
         let _ = profile::save(&self.profile);
+        crate::usage::save_now();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2308,6 +2336,7 @@ impl eframe::App for FirebreakApp {
         }
         self.check_file_hashes(ctx);
         self.sync_connections();
+        self.sync_usage();
         self.sync_appearance(ctx);
         self.scan_new_apps(ctx);
         self.guard_close(ctx);

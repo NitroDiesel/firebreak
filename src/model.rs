@@ -373,6 +373,12 @@ settings! {
     udp_traffic: bool = false,
     /// IsNetworkResolutionsEnabled: look up host names for remote addresses.
     resolve_hostnames: bool = true,
+    /// Count network usage for the Usage tab.
+    usage: bool = true,
+    /// Day of the month a usage month begins on, 1 to 28.
+    usage_month_start: u64 = 1,
+    /// Warn when a month's usage nears this many GB. 0 = no limit.
+    usage_limit_gb: u64 = 0,
     /// Check GitHub for a newer release once a day.
     check_updates: bool = true,
     /// Unix seconds of the last update check.
