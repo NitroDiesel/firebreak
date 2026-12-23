@@ -2,6 +2,7 @@
 //! Internal rules come from the upstream `profile_internal.xml` (schema version 6).
 //! The user profile is plain XML written by this port.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -502,8 +503,13 @@ fn write_user(profile: &Profile) -> String {
     // blocklist group change is not pinned by 1500 stale entries.
     xml.push_str("\t</rules_user>\n\t<rules_config>\n");
     let defaults = default_rules(&profile.settings);
+    // The first of a repeated name wins, as in `merge_user`.
+    let mut by_name = HashMap::with_capacity(defaults.len());
+    for rule in &defaults {
+        by_name.entry((origin_attr(rule.origin), rule.name.as_str())).or_insert(rule);
+    }
     for rule in profile.rules.iter().filter(|r| r.origin != RuleOrigin::User) {
-        let default = defaults.iter().find(|d| d.origin == rule.origin && d.name == rule.name);
+        let default = by_name.get(&(origin_attr(rule.origin), rule.name.as_str()));
         if default.is_some_and(|d| d.enabled == rule.enabled && d.apps == rule.apps) {
             continue;
         }

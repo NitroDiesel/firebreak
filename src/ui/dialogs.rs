@@ -4,8 +4,8 @@ use crate::i18n::{recommended, t, t_as};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
 
 use crate::model::{
-    protocol_label, query_matches, AppItem, AppKind, BlocklistGroup, BlocklistState, Direction,
-    Profile, Rule, RuleAction, RuleOrigin, APP_NAME, APP_VERSION,
+    protocol_label, AppItem, AppKind, BlocklistGroup, BlocklistState, Direction,
+    Profile, Rule, RuleAction, RuleOrigin, Search, APP_NAME, APP_VERSION,
 };
 use crate::rules::parse_rule_list;
 
@@ -365,10 +365,11 @@ fn app_checklist(ui: &mut Ui, rule: &mut Rule, profile: &Profile, filter: &str, 
                             ui.checkbox(&mut rule.kernel, "System (kernel)");
                             ui.checkbox(&mut rule.services, "All services");
                         }
+                        let search = Search::new(filter);
                         let mut apps: Vec<&AppItem> = profile
                             .apps
                             .iter()
-                            .filter(|app| query_matches(filter, false, &[&app.display_name, &app.path]))
+                            .filter(|app| search.matches(&[&app.display_name, &app.path]))
                             .collect();
                         apps.sort_by_cached_key(|app| (app_order(app), app.display_name.to_lowercase()));
                         for app in apps {

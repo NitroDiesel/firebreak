@@ -495,20 +495,33 @@ pub fn protocol_label(protocol: u8) -> &'static str {
     }
 }
 
-pub fn query_matches(query: &str, regex: bool, fields: &[&str]) -> bool {
-    let query = query.trim();
-    if query.is_empty() {
-        return true;
+/// A search box's text, prepared once and then tested against every row.
+pub enum Search {
+    All,
+    Text(String),
+    /// After `re:`. None when the expression is not valid, which matches nothing.
+    Pattern(Option<regex::Regex>),
+}
+
+impl Search {
+    pub fn new(query: &str) -> Self {
+        let query = query.trim();
+        if query.is_empty() {
+            Self::All
+        } else if let Some(pattern) = query.strip_prefix("re:") {
+            Self::Pattern(regex::Regex::new(&format!("(?i){pattern}")).ok())
+        } else {
+            Self::Text(query.to_lowercase())
+        }
     }
-    if regex || query.starts_with("re:") {
-        let pattern = query.strip_prefix("re:").unwrap_or(query);
-        return match regex::Regex::new(&format!("(?i){pattern}")) {
-            Ok(re) => fields.iter().any(|field| re.is_match(field)),
-            Err(_) => false,
-        };
+
+    pub fn matches(&self, fields: &[&str]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Text(needle) => fields.iter().any(|field| field.to_lowercase().contains(needle)),
+            Self::Pattern(re) => re.as_ref().is_some_and(|re| fields.iter().any(|field| re.is_match(field))),
+        }
     }
-    let needle = query.to_lowercase();
-    fields.iter().any(|field| field.to_lowercase().contains(&needle))
 }
 
 pub fn now_unix() -> u64 {
@@ -548,10 +561,12 @@ mod tests {
 
     #[test]
     fn substring_and_regex_search() {
-        assert!(query_matches("wall", false, &["simplewall.exe"]));
-        assert!(!query_matches("nope", false, &["simplewall.exe"]));
-        assert!(query_matches(r"re:simple.*exe", false, &["simplewall.exe"]));
-        assert!(!query_matches(r"re:[", false, &["simplewall.exe"]));
+        let found = |query: &str| Search::new(query).matches(&["simplewall.exe"]);
+        assert!(found("  "));
+        assert!(found("WALL"));
+        assert!(!found("nope"));
+        assert!(found(r"re:simple.*EXE"));
+        assert!(!found(r"re:["));
     }
 
     #[test]
