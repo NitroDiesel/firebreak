@@ -524,6 +524,9 @@ impl FirebreakApp {
             invalid: &self.invalid,
         };
         self.lines = view::build(self.tab, &source);
+        // Search and group collapse can hide a selection without removing
+        // its backing record. Never target such a record from the toolbar or keyboard.
+        self.selected[index] = self.selected[index].filter(|&id| self.line_of(id).is_some());
         self.widths_stale = true;
         let red = |a: &&AppItem| a.kind == AppKind::Regular && self.invalid.contains_key(&a.path);
         self.unused = self.profile.apps.iter().filter(red).count();
@@ -585,11 +588,18 @@ impl FirebreakApp {
                 self.profile.apps.len() - 1
             }
         };
-        self.switch_tab(Tab::Apps);
-        self.selected[Tab::Apps.index()] = Some(index);
         self.changed();
+        let app = &self.profile.apps[index];
+        self.reveal(Tab::Apps, index, view::app_group(app, self.profile.app_has_rule(app)));
+    }
+
+    fn reveal(&mut self, tab: Tab, id: usize, group: u8) {
+        self.switch_tab(tab);
+        self.query.clear();
+        self.collapsed[tab.index()].remove(&group);
+        self.selected[tab.index()] = Some(id);
         self.rebuild();
-        self.scroll_to = self.line_of(index);
+        self.scroll_to = self.line_of(id);
     }
 
     fn ask_purge_unused(&mut self) {
@@ -1410,7 +1420,18 @@ impl FirebreakApp {
 
     // ---- input ---------------------------------------------------------
 
+    fn find(&mut self, ctx: &egui::Context) {
+        if !self.profile.settings.show_search_bar {
+            self.profile.settings.show_search_bar = true;
+            self.save();
+        }
+        ctx.memory_mut(|m| m.request_focus(Id::new(FIND_ID)));
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() {
+            return;
+        }
         let typing = ctx.wants_keyboard_input();
         let mut actions = Vec::new();
         ctx.input_mut(|i| {
@@ -1472,17 +1493,16 @@ impl FirebreakApp {
                 actions.push(Action::Copy);
             }
         });
-        if self.dialog.is_some() {
-            actions.retain(|a| matches!(a, Action::Find));
-        }
-        let selected = self.selected[self.tab.index()];
         for action in actions {
+            if self.dialog.is_some() {
+                break;
+            }
+            if self.dirty {
+                self.rebuild();
+            }
+            let selected = self.selected[self.tab.index()];
             match action {
-                Action::Find => {
-                    // Ctrl+F brings a hidden search bar back.
-                    self.profile.settings.show_search_bar = true;
-                    ctx.memory_mut(|m| m.request_focus(Id::new(FIND_ID)));
-                }
+                Action::Find => self.find(ctx),
                 Action::Refresh => self.refresh(),
                 Action::Settings => self.dialog = Some(Dialog::Settings),
                 Action::About => self.dialog = Some(Dialog::About),
@@ -1569,7 +1589,7 @@ impl FirebreakApp {
                     ui.menu_button(t("Edit"), |ui| {
                         if ui.add(egui::Button::new(format!("{}\u{2026}", crate::i18n::t_as("Search", "Find"))).shortcut_text("Ctrl+F")).clicked() {
                             ui.close_menu();
-                            ui.ctx().memory_mut(|m| m.request_focus(Id::new(FIND_ID)));
+                            self.find(ui.ctx());
                         }
                         if ui.add(egui::Button::new(t("Refresh")).shortcut_text("F5")).clicked() {
                             ui.close_menu();
@@ -1844,7 +1864,8 @@ impl FirebreakApp {
                 self.dirty = true;
             }
         }
-        if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+        // egui drops focus before delivering Escape to this frame.
+        if self.dialog.is_none() && response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.query.clear();
             self.dirty = true;
         }
@@ -2336,8 +2357,7 @@ impl FirebreakApp {
                     _ => {
                         self.profile.rules.push(*rule);
                         let id = self.profile.rules.len() - 1;
-                        self.switch_tab(Tab::User);
-                        self.selected[Tab::User.index()] = Some(id);
+                        self.reveal(Tab::User, id, view::rule_group(&self.profile.rules[id]));
                     }
                 }
                 self.changed();
@@ -2425,6 +2445,10 @@ impl eframe::App for FirebreakApp {
         self.menu_bar(ctx);
         self.toolbar(ctx);
         self.tabs(ctx);
+        // A tab click or search edit can change the rows during this frame.
+        if self.dirty {
+            self.rebuild();
+        }
         self.status_bar(ctx);
         self.list(ctx);
         self.dialogs(ctx);
