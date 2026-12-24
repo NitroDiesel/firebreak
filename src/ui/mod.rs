@@ -145,6 +145,7 @@ pub struct FirebreakApp {
     files: FileIcons,
     tab: Tab,
     query: String,
+    find_next_frame: bool,
     sorts: [Sort; TABS],
     collapsed: [HashSet<u8>; TABS],
     selected: [Option<usize>; TABS],
@@ -275,6 +276,7 @@ impl FirebreakApp {
             files: FileIcons::default(),
             tab: Tab::Apps,
             query: String::new(),
+            find_next_frame: false,
             sorts: [sort; TABS],
             collapsed: Default::default(),
             selected: [None; TABS],
@@ -1588,7 +1590,9 @@ impl FirebreakApp {
                     ui.menu_button(t("Edit"), |ui| {
                         if ui.add(egui::Button::new(format!("{}\u{2026}", crate::i18n::t_as("Search", "Find"))).shortcut_text("Ctrl+F")).clicked() {
                             ui.close_menu();
-                            self.find(ui.ctx());
+                            // The menu click would immediately take focus back from the text edit.
+                            self.find_next_frame = true;
+                            ui.ctx().request_repaint();
                         }
                         if ui.add(egui::Button::new(t("Refresh")).shortcut_text("F5")).clicked() {
                             ui.close_menu();
@@ -2434,6 +2438,9 @@ impl eframe::App for FirebreakApp {
         self.sync_appearance(ctx);
         self.scan_new_apps(ctx);
         self.guard_close(ctx);
+        if std::mem::take(&mut self.find_next_frame) && self.dialog.is_none() {
+            self.find(ctx);
+        }
         self.shortcuts(ctx);
         if self.dirty {
             self.rebuild();
