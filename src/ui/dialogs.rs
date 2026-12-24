@@ -328,24 +328,25 @@ pub fn rule_editor(ctx: &egui::Context, draft: &mut RuleDraft, profile: &Profile
 /// Why the rule cannot be saved, then Cancel and Save.
 fn rule_footer(ui: &mut Ui, draft: &RuleDraft, accent: Color32, effect: &mut Effect) {
     let problem = draft.problem();
-    ui.horizontal(|ui| {
-        if let Some(problem) = &problem {
-            ui.label(RichText::new(problem).color(theme::danger()));
+    footer(ui, |ui| {
+        if ui.button("Cancel").clicked() {
+            *effect = Effect::Close;
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Cancel").clicked() {
-                *effect = Effect::Close;
-            }
-            let can_save = problem.is_none() || draft.readonly;
-            let save = egui::Button::new(RichText::new(t("Save")).color(theme::text_on(accent))).fill(accent);
-            if ui.add_enabled(can_save, save).clicked() {
-                let mut rule = draft.rule.clone();
-                rule.name = rule.name.trim().to_string();
-                rule.remote = rule.remote.trim().to_string();
-                rule.local = rule.local.trim().to_string();
-                *effect = Effect::SaveRule(Box::new(rule), draft.index);
-            }
-        });
+        let can_save = problem.is_none() || draft.readonly;
+        let save = egui::Button::new(RichText::new(t("Save")).color(theme::text_on(accent))).fill(accent);
+        if ui.add_enabled(can_save, save).clicked() {
+            let mut rule = draft.rule.clone();
+            rule.name = rule.name.trim().to_string();
+            rule.remote = rule.remote.trim().to_string();
+            rule.local = rule.local.trim().to_string();
+            *effect = Effect::SaveRule(Box::new(rule), draft.index);
+        }
+        // Parser errors can quote the entire endpoint. Give them only the space left by the buttons.
+        if let Some(problem) = problem {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(problem).color(theme::danger())).truncate());
+            });
+        }
     });
 }
 
