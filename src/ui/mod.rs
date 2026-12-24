@@ -1306,9 +1306,6 @@ impl FirebreakApp {
                 rule.enabled = !rule.enabled;
             }
         } else {
-            if self.tab == Tab::Usage {
-                self.pick_program(None);
-            }
             return;
         }
         self.changed();
@@ -1516,6 +1513,8 @@ impl FirebreakApp {
                 Action::ClearLog => self.dialog = Some(Dialog::Confirm(Ask::ClearLog)),
                 Action::Delete => selected.into_iter().for_each(|id| self.ask_delete(id)),
                 Action::Open => selected.into_iter().for_each(|id| self.open(id)),
+                // Space resets the chart even when search hides the graphed program.
+                Action::Toggle if self.tab == Tab::Usage => self.pick_program(None),
                 Action::Toggle => selected.into_iter().for_each(|id| self.toggle(id)),
                 Action::Explore => selected.into_iter().for_each(|id| self.explore(id)),
                 Action::Copy => {
