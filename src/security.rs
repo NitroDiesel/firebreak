@@ -231,7 +231,11 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         for path in [&dir, &file] {
             let sddl = sddl_of(path);
-            assert!(sddl.starts_with("O:BA"), "{sddl}");
+            // Only the folder gets an explicit owner. A child inherits the
+            // access rules but Windows takes its owner from the creator's token.
+            if path == &dir {
+                assert!(sddl.starts_with("O:BA"), "{sddl}");
+            }
             assert_eq!(sddl.matches("(A;").count(), 3, "{sddl}");
             // Read and execute, and nothing more, for Users.
             assert!(sddl.contains(";0x1200a9;;;BU)"), "{sddl}");
