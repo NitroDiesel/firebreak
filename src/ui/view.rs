@@ -297,6 +297,16 @@ fn text_key(row: &Row, column: usize) -> Key {
     Key::Text(row.cells.get(column).map(|c| c.to_lowercase()).unwrap_or_default())
 }
 
+pub(super) fn app_group(app: &AppItem, has_rule: bool) -> u8 {
+    if app.enabled {
+        u8::from(app.has_timer())
+    } else if has_rule {
+        2
+    } else {
+        3
+    }
+}
+
 fn apps(kind: AppKind, src: &Source) -> Vec<Entry> {
     let profile = src.profile;
     let windows = std::env::var("SystemRoot")
@@ -392,17 +402,7 @@ fn apps(kind: AppKind, src: &Source) -> Vec<Entry> {
             Some(None) => hint.push_str("\nSignature: not signed"),
             None => {}
         }
-        let group = if app.enabled {
-            if app.has_timer() {
-                1
-            } else {
-                0
-            }
-        } else if has_rule {
-            2
-        } else {
-            3
-        };
+        let group = app_group(app, has_rule);
         let row = Row {
             id,
             cells: vec![name, shell::format_time(app.added)],
@@ -419,6 +419,14 @@ fn apps(kind: AppKind, src: &Source) -> Vec<Entry> {
         out.push(Entry { group, key, row });
     }
     out
+}
+
+pub(super) fn rule_group(rule: &Rule) -> u8 {
+    match (rule.enabled, rule.for_apps()) {
+        (true, false) => 0,
+        (true, true) => 1,
+        (false, _) => 2,
+    }
 }
 
 fn rules(origin: RuleOrigin, src: &Source) -> Vec<Entry> {
@@ -448,11 +456,7 @@ fn rules(origin: RuleOrigin, src: &Source) -> Vec<Entry> {
         } else {
             Icon::Block
         };
-        let group = match (rule.enabled, rule.for_apps()) {
-            (true, false) => 0,
-            (true, true) => 1,
-            (false, _) => 2,
-        };
+        let group = rule_group(rule);
         let row = Row {
             id,
             cells: vec![
