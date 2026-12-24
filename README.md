@@ -312,6 +312,10 @@ An IPv6 block is written the same way, as an address and a prefix length from 0 
 
 The **Usage** tab shows how much data this PC has downloaded and uploaded.
 
+<p align="center">
+  <img src="images/usage.png" alt="The Usage tab: today's data by hour, the totals for today, this week, and this month, and each app's share" />
+</p>
+
 - **Today**, **This week**, and **This month** show their totals. Click one to see its graph and its apps, and use the arrows to go back to earlier days, weeks, or months.
 - The list shows what each app downloaded and uploaded. Click an app to see only its traffic in the graph, and click it again for everything.
 - Settings > Usage has the day your month begins on, to match a billing cycle, and a monthly limit in GB. Firebreak warns once at 80% of the limit and once at 100%.
